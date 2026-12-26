@@ -131,10 +131,9 @@ final class LiquidMixerOverlay {
                     root,
                     backdropHost,
                     LiquidGlassDrawable.Role.DIALOG_SHEET,
-                    28f * density,
+                    26f * density,
                     0,
                     panelCfg);
-            root.setBackground(panelGlass);
 
             // Header row
             LinearLayout header = new LinearLayout(activity);
@@ -156,7 +155,7 @@ final class LiquidMixerOverlay {
             TextView subtitle = new TextView(activity);
             AdaptiveQualityController.Tier activeTier = qualityController != null
                     ? qualityController.effectiveTier(LiquidDroidPrefs.getQualityMode(activity))
-                    : AdaptiveQualityController.Tier.BALANCED;
+                    : AdaptiveQualityController.Tier.FULL;
             subtitle.setText("API " + Build.VERSION.SDK_INT + " · Active tier: " + activeTier.name());
             subtitle.setTextColor(muted);
             subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
@@ -174,14 +173,16 @@ final class LiquidMixerOverlay {
 
             addSpacer(activity, root, 12);
 
-            // Backdrop selector (LiquidDroid gallery shaders + Wallpaper)
+            // Backdrop selector (Live App + Wallpaper + LiquidDroid gallery shaders)
             addSectionLabel(activity, root, "Backdrop", muted);
             LiquidDroidPrefs.Backdrop[] backdrops = LiquidDroidPrefs.Backdrop.values();
             String[] backdropLabels = new String[backdrops.length];
             int currentBackdropIdx = 0;
             LiquidDroidPrefs.Backdrop currentBackdrop = LiquidDroidPrefs.getBackdrop(activity);
             for (int i = 0; i < backdrops.length; i++) {
-                backdropLabels[i] = backdrops[i] == LiquidDroidPrefs.Backdrop.WALLPAPER ? "Wall" : backdrops[i].label;
+                if (backdrops[i] == LiquidDroidPrefs.Backdrop.LIVE) backdropLabels[i] = "Live";
+                else if (backdrops[i] == LiquidDroidPrefs.Backdrop.WALLPAPER) backdropLabels[i] = "Wall";
+                else backdropLabels[i] = backdrops[i].label;
                 if (backdrops[i] == currentBackdrop) currentBackdropIdx = i;
             }
             addChipRow(activity, root, backdropLabels, currentBackdropIdx, dark, ink, idx -> {
@@ -295,6 +296,12 @@ final class LiquidMixerOverlay {
                         onConfigChanged.run();
                     });
 
+            addSwitchRow(activity, root, "Glass List Rows", ink,
+                    LiquidDroidPrefs.isGlassListRowsEnabled(activity), checked -> {
+                        LiquidDroidPrefs.setGlassListRowsEnabled(activity, checked);
+                        onConfigChanged.run();
+                    });
+
             addSwitchRow(activity, root, "Show Floating Pill (or 3-finger tap)", ink,
                     LiquidDroidPrefs.isShowMixerPill(activity), checked -> {
                         LiquidDroidPrefs.setShowMixerPill(activity, checked);
@@ -340,7 +347,7 @@ final class LiquidMixerOverlay {
             dialog.setContentView(scroller);
             Window window = dialog.getWindow();
             if (window != null) {
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.setBackgroundDrawable(panelGlass);
                 window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
                 WindowManager.LayoutParams lp = window.getAttributes();
                 lp.width = Math.min(
@@ -348,11 +355,11 @@ final class LiquidMixerOverlay {
                         Math.round(420 * density));
                 lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
                 lp.y = Math.round(18 * density);
-                lp.dimAmount = 0.25f;
+                lp.dimAmount = 0.22f;
                 if (Build.VERSION.SDK_INT >= 31) {
                     try {
-                        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                        lp.setBlurBehindRadius(Math.round(18 * density));
+                        int blurPx = Math.round((20f + LiquidDroidPrefs.getDiffusion(activity) * 32f) * density);
+                        window.setBackgroundBlurRadius(blurPx);
                     } catch (Throwable ignored) {
                     }
                 }

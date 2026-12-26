@@ -35,8 +35,8 @@ final class AdaptiveQualityController {
     private static final double COOLDOWN_MS = 2_000.0;
     private static final double RECOVERY_MS = 3_000.0;
 
-    private Tier level = Tier.BALANCED;
-    private int warmup = 6;
+    private Tier level = Tier.FULL;
+    private int warmup = 10;
     private int highMask = 0;
     private int comfortableMask = 0;
     private double healthyMs = 0.0;
@@ -69,11 +69,15 @@ final class AdaptiveQualityController {
         attachedWindow = window;
         metricsListener = (w, frameMetrics, dropCountSinceLastInvocation) -> {
             try {
-                long totalNs = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION);
-                if (totalNs <= 0L) {
+                // Measure CPU layout + draw time (analogous to LiquidDroid's update_ms + encode_ms),
+                // NOT TOTAL_DURATION which includes VSync wait / GPU queue latency on modern displays.
+                long layoutNs = Math.max(0L, frameMetrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION));
+                long drawNs = Math.max(0L, frameMetrics.getMetric(FrameMetrics.DRAW_DURATION));
+                long cpuNs = layoutNs + drawNs;
+                if (cpuNs <= 0L) {
                     return;
                 }
-                double workMs = totalNs / 1_000_000.0;
+                double workMs = cpuNs / 1_000_000.0;
                 double refresh = queryRefreshRate(activity);
                 Tier before = level;
                 sample(refresh, workMs);

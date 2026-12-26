@@ -288,7 +288,7 @@ final class LiquidGlassDrawable extends Drawable {
 
             if (lensShader.bindToPaint(
                     agslPaint,
-                    useOptical ? shader : null,
+                    shader,
                     gw, gh,
                     originX, originY,
                     winW, winH,
@@ -454,20 +454,19 @@ final class LiquidGlassDrawable extends Drawable {
     }
 
     private float resolveGlassOpacity() {
-        if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) return 0.78f;
-        if (config.recipe == LiquidDroidPrefs.Recipe.PANEL || role == Role.DIALOG_SHEET) return 0.93f;
-        if (role == Role.CHROME_BAR) return 0.88f;
-        return 0.84f;
+        if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) return 0.92f;
+        if (config.recipe == LiquidDroidPrefs.Recipe.PANEL || role == Role.DIALOG_SHEET) return 0.97f;
+        return 0.95f;
     }
 
     private float resolveVeil() {
         if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) return 0.08f;
         if (config.recipe == LiquidDroidPrefs.Recipe.PANEL || role == Role.DIALOG_SHEET) {
-            return config.dark ? 0.68f : 0.66f;
+            return config.dark ? 0.42f : 0.44f;
         }
         boolean thin = (role == Role.CONTROL_PILL || role == Role.TINTED_CTA);
-        if (config.dark) return thin ? 0.32f : 0.44f;
-        return thin ? 0.24f : 0.34f;
+        if (config.dark) return thin ? 0.16f : 0.24f;
+        return thin ? 0.18f : 0.26f;
     }
 
     private float resolveOpticalTag(float wPx, float hPx) {

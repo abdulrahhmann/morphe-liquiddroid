@@ -42,15 +42,15 @@ val liquidDroidGlassPatch = patch(
 
     val qualityMode by stringOption(
         key = "qualityMode",
-        default = "Automatic",
+        default = "Full",
         values = mapOf(
-            "Automatic (adaptive frame-budget scaling)" to "Automatic",
             "Full (optical refraction on all surfaces)" to "Full",
+            "Automatic (adaptive frame-budget scaling)" to "Automatic",
             "Balanced (optical controls, frosted panels)" to "Balanced",
             "Frosted (blur & rim sheen only)" to "Frosted",
         ),
         title = "Default quality mode",
-        description = "Initial LiquidDroid quality tier. Automatic monitors Android frame metrics and adapts dynamically.",
+        description = "Initial LiquidDroid quality tier. Full keeps optical AGSL refraction active on all glass surfaces.",
     )
 
     val refractionEnabled by booleanOption(

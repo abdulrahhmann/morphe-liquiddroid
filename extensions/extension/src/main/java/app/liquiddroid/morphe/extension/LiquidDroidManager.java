@@ -286,6 +286,16 @@ final class LiquidDroidManager {
             });
 
             updateFpsOverlay(activity);
+            if (LiquidDroidPrefs.isEnabled(activity)
+                    && LiquidDroidPrefs.getBackdrop(activity) == LiquidDroidPrefs.Backdrop.LIVE) {
+                handler.postDelayed(() -> {
+                    Activity a = activityRef.get();
+                    if (a != null && !a.isFinishing() && !a.isDestroyed()) {
+                        backdropHost.requestLiveWindowCapture(a, LiquidDroidPrefs.getDiffusion(a), true,
+                                () -> invalidateAllGlass(a));
+                    }
+                }, 140L);
+            }
         }
 
         void onPaused() {
@@ -352,17 +362,28 @@ final class LiquidDroidManager {
             int screenW = Math.max(decor.getWidth(), dm.widthPixels);
             int screenH = Math.max(decor.getHeight(), dm.heightPixels);
             LiquidDroidPrefs.Backdrop backdropChoice = LiquidDroidPrefs.getBackdrop(activity);
-            backdropHost.ensureReady(activity, backdropChoice, cfg.dark, cfg.diffusion, screenW, screenH);
+            boolean useLiveMode = (backdropChoice == LiquidDroidPrefs.Backdrop.LIVE);
 
-            Drawable windowBg = backdropHost.createWindowDrawable(activity);
-            if (windowBg != null) {
-                window.setBackgroundDrawable(windowBg);
+            backdropHost.ensureReady(activity, backdropChoice, cfg.dark, cfg.diffusion, screenW, screenH,
+                    () -> invalidateAllGlass(activity));
+
+            if (useLiveMode) {
+                // Keep the host app's real native background intact (no fake wallpaper hijacking).
+                if (savedWindowBg) {
+                    window.setBackgroundDrawable(originalWindowBg);
+                }
+            } else {
+                Drawable windowBg = backdropHost.createWindowDrawable(activity);
+                if (windowBg != null) {
+                    window.setBackgroundDrawable(windowBg);
+                }
+                configureTranslucentSystemBars(window, cfg.dark);
             }
 
-            configureTranslucentSystemBars(window, cfg.dark);
             View content = decor.findViewById(android.R.id.content);
             View root = (content != null) ? content : decor;
-            applyToHierarchy(root, backdropHost, cfg, false, false, 0, force);
+            boolean glassListRows = LiquidDroidPrefs.isGlassListRowsEnabled(activity);
+            applyToHierarchy(root, backdropHost, cfg, false, false, !useLiveMode, glassListRows, 0, force);
             applyToSecondaryWindows(activity, cfg, force);
         }
 
@@ -420,6 +441,11 @@ final class LiquidDroidManager {
         }
 
         private void openMixer(Activity activity) {
+            // Capture a fresh live GPU snapshot of the underlying app right before opening the Mixer!
+            if (LiquidDroidPrefs.getBackdrop(activity) == LiquidDroidPrefs.Backdrop.LIVE) {
+                backdropHost.requestLiveWindowCapture(activity, LiquidDroidPrefs.getDiffusion(activity), true,
+                        () -> invalidateAllGlass(activity));
+            }
             LiquidMixerOverlay.showMixerDialog(
                     activity,
                     backdropHost,
@@ -534,6 +560,41 @@ final class LiquidDroidManager {
         }
     }
 
+    private static void invalidateAllGlass(Activity activity) {
+        try {
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            if (activity.getWindow() != null) {
+                View decor = activity.getWindow().peekDecorView();
+                if (decor != null) invalidateGlassTree(decor, 0);
+            }
+            Class<?> wmgClass = Class.forName("android.view.WindowManagerGlobal");
+            Object wmg = wmgClass.getMethod("getInstance").invoke(null);
+            if (wmg != null) {
+                Field f = wmgClass.getDeclaredField("mViews");
+                f.setAccessible(true);
+                Object raw = f.get(wmg);
+                if (raw instanceof List<?>) {
+                    for (Object o : (List<?>) raw) {
+                        if (o instanceof View) invalidateGlassTree((View) o, 0);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void invalidateGlassTree(View view, int depth) {
+        if (view == null || depth > MAX_TRAVERSAL_DEPTH) return;
+        Drawable bg = view.getBackground();
+        if (bg instanceof LiquidGlassDrawable) bg.invalidateSelf();
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                invalidateGlassTree(vg.getChildAt(i), depth + 1);
+            }
+        }
+    }
+
     private static void applyToSecondaryWindows(
             Activity activity,
             LiquidGlassDrawable.Config config,
@@ -564,26 +625,21 @@ final class LiquidDroidManager {
                 if (config == null) {
                     restoreHierarchy(root, 0);
                 } else {
-                    applyToHierarchy(root, sharedHost, config, true, false, 0, force);
+                    applyToHierarchy(root, sharedHost, config, true, false, false, false, 0, force);
                 }
             }
         } catch (Throwable ignored) {
         }
     }
 
-    /**
-     * Walks the view tree with strict single-layer glass discipline:
-     * - Strips solid opaque page/list container fills so the LiquidDroid backdrop shows behind floating glass.
-     * - Once a header (AppBarLayout/Toolbar/NavBar) or card gets glass, sets insideGlassSurface = true so
-     *   nested Toolbars/TabLayouts/TabViews inside it clear their solid backgrounds instead of stacking
-     *   colliding nested glass pills.
-     */
     private static void applyToHierarchy(
             View view,
             LiquidBackdropHost host,
             LiquidGlassDrawable.Config config,
             boolean insideSecondaryWindow,
             boolean insideGlassSurface,
+            boolean clearOpaquePageFills,
+            boolean glassListRows,
             int depth,
             boolean force
     ) {
@@ -597,8 +653,6 @@ final class LiquidDroidManager {
         boolean nextInsideGlass = insideGlassSurface;
 
         if (insideGlassSurface) {
-            // Inside an already-glassy header or card: NEVER double-stack nested chrome/card glass.
-            // Clear opaque inner Toolbar/TabLayout/wrapper backgrounds so children sit cleanly on one pane.
             if (isChromeView(view) || isTabOrInnerChrome(view)) {
                 clearOpaqueBackground(view);
             } else if (isStandaloneInteractiveControl(view)) {
@@ -608,12 +662,11 @@ final class LiquidDroidManager {
                 }
             }
         } else {
-            LiquidGlassDrawable.Role role = classifyView(view, insideSecondaryWindow);
+            LiquidGlassDrawable.Role role = classifyView(view, insideSecondaryWindow, glassListRows);
             if (role != null) {
                 applyGlassToView(view, host, role, config, force);
                 nextInsideGlass = true;
-            } else if (!insideSecondaryWindow && isOpaquePageOrListContainer(view)) {
-                // Let the LiquidDroid backdrop shine cleanly behind the floating glass cards & bars.
+            } else if (clearOpaquePageFills && !insideSecondaryWindow && isOpaquePageOrListContainer(view)) {
                 clearOpaqueBackground(view);
             }
         }
@@ -625,7 +678,8 @@ final class LiquidDroidManager {
             for (int i = 0; i < count; i++) {
                 View child = vg.getChildAt(i);
                 if (child == null) continue;
-                applyToHierarchy(child, host, config, insideSecondaryWindow, nextInsideGlass, depth + 1, force);
+                applyToHierarchy(child, host, config, insideSecondaryWindow, nextInsideGlass,
+                        clearOpaquePageFills, glassListRows, depth + 1, force);
             }
         }
     }
@@ -652,7 +706,9 @@ final class LiquidDroidManager {
                         ActivityGlassState state = ACTIVITY_STATES.get(act);
                         if (state != null) {
                             LiquidGlassDrawable.Config cfg = buildConfig(act, state.qualityController);
-                            applyToHierarchy(child, state.backdropHost, cfg, false, false, 0, false);
+                            boolean clearPage = LiquidDroidPrefs.getBackdrop(act) != LiquidDroidPrefs.Backdrop.LIVE;
+                            boolean listRows = LiquidDroidPrefs.isGlassListRowsEnabled(act);
+                            applyToHierarchy(child, state.backdropHost, cfg, false, false, clearPage, listRows, 0, false);
                         }
                     }
                 } catch (Throwable ignored) {
@@ -752,15 +808,16 @@ final class LiquidDroidManager {
         }
     }
 
-    private static LiquidGlassDrawable.Role classifyView(View view, boolean insideSecondaryWindow) {
+    private static LiquidGlassDrawable.Role classifyView(
+            View view,
+            boolean insideSecondaryWindow,
+            boolean glassListRows
+    ) {
         if (view.getVisibility() != View.VISIBLE) return null;
         String className = view.getClass().getName();
         String simple = view.getClass().getSimpleName();
 
-        // Never turn individual tabs inside a TabLayout into colliding bubbles.
-        if (isTabOrInnerChrome(view)) {
-            return null;
-        }
+        if (isTabOrInnerChrome(view)) return null;
 
         if (insideSecondaryWindow) {
             if (hasOpaqueOrRoundedBackground(view) || className.contains("AlertDialogLayout")
@@ -770,27 +827,24 @@ final class LiquidDroidManager {
             }
         }
 
-        if (isChromeView(view)) {
-            return LiquidGlassDrawable.Role.CHROME_BAR;
-        }
+        if (isChromeView(view)) return LiquidGlassDrawable.Role.CHROME_BAR;
 
         LiquidGlassDrawable.Role controlRole = classifyInteractiveControl(view);
-        if (controlRole != null) {
-            return controlRole;
-        }
+        if (controlRole != null) return controlRole;
 
         if (className.contains("CardView") || className.contains("BottomSheet")
                 || className.contains("Snackbar") || simple.contains("Sheet")) {
             return LiquidGlassDrawable.Role.PANEL_CARD;
         }
 
-        // RecyclerView / ListView rows become floating inset Liquid Glass cards.
-        ViewParent parent = view.getParent();
-        if (parent != null) {
-            String parentName = parent.getClass().getName();
-            if ((parent instanceof AdapterView || parentName.contains("RecyclerView"))
-                    && view instanceof ViewGroup) {
-                return LiquidGlassDrawable.Role.PANEL_CARD;
+        if (glassListRows) {
+            ViewParent parent = view.getParent();
+            if (parent != null) {
+                String parentName = parent.getClass().getName();
+                if ((parent instanceof AdapterView || parentName.contains("RecyclerView"))
+                        && view instanceof ViewGroup) {
+                    return LiquidGlassDrawable.Role.PANEL_CARD;
+                }
             }
         }
 

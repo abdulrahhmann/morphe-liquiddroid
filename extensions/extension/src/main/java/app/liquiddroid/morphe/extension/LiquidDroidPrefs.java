@@ -86,11 +86,11 @@ final class LiquidDroidPrefs {
     }
 
     enum Backdrop {
+        LIVE("Live App"),
+        WALLPAPER("Wallpaper"),
         RIBBON("Ribbon"),
         PEARL("Pearl"),
-        COAST("Coast"),
-        WALLPAPER("Wallpaper"),
-        OBSIDIAN("Obsidian");
+        COAST("Coast");
 
         final String label;
 
@@ -99,18 +99,19 @@ final class LiquidDroidPrefs {
         }
 
         static Backdrop fromString(String value) {
-            if (value == null) return RIBBON;
+            if (value == null) return LIVE;
             for (Backdrop b : values()) {
                 if (b.name().equalsIgnoreCase(value) || b.label.equalsIgnoreCase(value)) {
                     return b;
                 }
             }
-            return RIBBON;
+            return LIVE;
         }
     }
 
     private static final String PREFS_NAME = "liquiddroid_morphe_prefs";
-    private static final String KEY_INITIALIZED = "initialized";
+    private static final String KEY_SCHEMA_VERSION = "schema_version";
+    private static final int CURRENT_SCHEMA_VERSION = 2;
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_RECIPE = "recipe";
     private static final String KEY_BACKDROP = "backdrop";
@@ -121,6 +122,7 @@ final class LiquidDroidPrefs {
     private static final String KEY_DIFFUSION = "diffusion";
     private static final String KEY_CONTACT_LIGHT = "contact_light";
     private static final String KEY_HAPTICS = "haptics";
+    private static final String KEY_GLASS_LIST_ROWS = "glass_list_rows";
     private static final String KEY_SHOW_MIXER_PILL = "show_mixer_pill";
     private static final String KEY_SHOW_FPS = "show_fps";
 
@@ -137,7 +139,7 @@ final class LiquidDroidPrefs {
         Context app = context.getApplicationContext();
         if (app == null) app = context;
         SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (!sp.getBoolean(KEY_INITIALIZED, false)) {
+        if (sp.getInt(KEY_SCHEMA_VERSION, 0) < CURRENT_SCHEMA_VERSION) {
             seedFromManifest(app, sp);
         }
         return sp;
@@ -145,7 +147,7 @@ final class LiquidDroidPrefs {
 
     private static void seedFromManifest(Context appContext, SharedPreferences sp) {
         String recipe = Recipe.REGULAR.name();
-        String quality = QualityMode.AUTOMATIC.name();
+        String quality = QualityMode.FULL.name();
         boolean refraction = true;
         boolean showMixer = true;
         boolean showFps = false;
@@ -159,7 +161,9 @@ final class LiquidDroidPrefs {
                     recipe = Recipe.fromString(meta.getString(META_RECIPE)).name();
                 }
                 if (meta.containsKey(META_QUALITY)) {
-                    quality = QualityMode.fromString(meta.getString(META_QUALITY)).name();
+                    QualityMode parsed = QualityMode.fromString(meta.getString(META_QUALITY));
+                    // Map legacy "Automatic" manifest default to FULL so optical refraction stays crisp.
+                    quality = (parsed == QualityMode.AUTOMATIC ? QualityMode.FULL : parsed).name();
                 }
                 if (meta.containsKey(META_REFRACTION)) {
                     refraction = parseMetaBoolean(meta, META_REFRACTION, true);
@@ -175,16 +179,18 @@ final class LiquidDroidPrefs {
         }
 
         sp.edit()
-                .putBoolean(KEY_INITIALIZED, true)
+                .putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
                 .putBoolean(KEY_ENABLED, true)
                 .putString(KEY_RECIPE, recipe)
+                .putString(KEY_BACKDROP, Backdrop.LIVE.name())
                 .putString(KEY_APPEARANCE, Appearance.SYSTEM.name())
                 .putString(KEY_QUALITY, quality)
                 .putBoolean(KEY_REFRACTION, refraction)
                 .putBoolean(KEY_ADAPTIVE_COLOR, true)
-                .putFloat(KEY_DIFFUSION, 0.5f)
+                .putFloat(KEY_DIFFUSION, 0.55f)
                 .putBoolean(KEY_CONTACT_LIGHT, true)
                 .putBoolean(KEY_HAPTICS, true)
+                .putBoolean(KEY_GLASS_LIST_ROWS, false)
                 .putBoolean(KEY_SHOW_MIXER_PILL, showMixer)
                 .putBoolean(KEY_SHOW_FPS, showFps)
                 .apply();
@@ -218,7 +224,7 @@ final class LiquidDroidPrefs {
     }
 
     static Backdrop getBackdrop(Context context) {
-        return Backdrop.fromString(prefs(context).getString(KEY_BACKDROP, Backdrop.RIBBON.name()));
+        return Backdrop.fromString(prefs(context).getString(KEY_BACKDROP, Backdrop.LIVE.name()));
     }
 
     static void setBackdrop(Context context, Backdrop backdrop) {
@@ -242,11 +248,19 @@ final class LiquidDroidPrefs {
     }
 
     static QualityMode getQualityMode(Context context) {
-        return QualityMode.fromString(prefs(context).getString(KEY_QUALITY, QualityMode.AUTOMATIC.name()));
+        return QualityMode.fromString(prefs(context).getString(KEY_QUALITY, QualityMode.FULL.name()));
     }
 
     static void setQualityMode(Context context, QualityMode quality) {
         prefs(context).edit().putString(KEY_QUALITY, quality.name()).apply();
+    }
+
+    static boolean isGlassListRowsEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_GLASS_LIST_ROWS, false);
+    }
+
+    static void setGlassListRowsEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_GLASS_LIST_ROWS, enabled).apply();
     }
 
     static boolean isRefractionEnabled(Context context) {
