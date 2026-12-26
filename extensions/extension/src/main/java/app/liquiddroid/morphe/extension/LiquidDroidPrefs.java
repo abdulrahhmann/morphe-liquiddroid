@@ -109,10 +109,11 @@ final class LiquidDroidPrefs {
     }
 
     private static SharedPreferences prefs(Context context) {
-        SharedPreferences sp = context.getApplicationContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Context app = context.getApplicationContext();
+        if (app == null) app = context;
+        SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         if (!sp.getBoolean(KEY_INITIALIZED, false)) {
-            seedFromManifest(context.getApplicationContext(), sp);
+            seedFromManifest(app, sp);
         }
         return sp;
     }

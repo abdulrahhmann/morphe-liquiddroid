@@ -75,7 +75,7 @@ final class LiquidFpsOverlay {
         if (running && popup != null && popup.isShowing()) {
             return;
         }
-        View anchor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+        View anchor = activity.getWindow() != null ? activity.getWindow().peekDecorView() : null;
         if (anchor == null || anchor.getWindowToken() == null) {
             return;
         }
