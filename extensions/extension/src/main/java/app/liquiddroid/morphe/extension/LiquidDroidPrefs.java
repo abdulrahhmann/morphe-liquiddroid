@@ -85,10 +85,35 @@ final class LiquidDroidPrefs {
         }
     }
 
+    enum Backdrop {
+        RIBBON("Ribbon"),
+        PEARL("Pearl"),
+        COAST("Coast"),
+        WALLPAPER("Wallpaper"),
+        OBSIDIAN("Obsidian");
+
+        final String label;
+
+        Backdrop(String label) {
+            this.label = label;
+        }
+
+        static Backdrop fromString(String value) {
+            if (value == null) return RIBBON;
+            for (Backdrop b : values()) {
+                if (b.name().equalsIgnoreCase(value) || b.label.equalsIgnoreCase(value)) {
+                    return b;
+                }
+            }
+            return RIBBON;
+        }
+    }
+
     private static final String PREFS_NAME = "liquiddroid_morphe_prefs";
     private static final String KEY_INITIALIZED = "initialized";
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_RECIPE = "recipe";
+    private static final String KEY_BACKDROP = "backdrop";
     private static final String KEY_APPEARANCE = "appearance";
     private static final String KEY_QUALITY = "quality";
     private static final String KEY_REFRACTION = "refraction";
@@ -190,6 +215,14 @@ final class LiquidDroidPrefs {
 
     static void setRecipe(Context context, Recipe recipe) {
         prefs(context).edit().putString(KEY_RECIPE, recipe.name()).apply();
+    }
+
+    static Backdrop getBackdrop(Context context) {
+        return Backdrop.fromString(prefs(context).getString(KEY_BACKDROP, Backdrop.RIBBON.name()));
+    }
+
+    static void setBackdrop(Context context, Backdrop backdrop) {
+        prefs(context).edit().putString(KEY_BACKDROP, backdrop.name()).apply();
     }
 
     static Appearance getAppearance(Context context) {

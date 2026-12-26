@@ -44,14 +44,16 @@ final class LiquidMixerOverlay {
         pill.setTag(MIXER_TAG);
         pill.setText("LD");
         pill.setGravity(Gravity.CENTER);
-        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         pill.setTypeface(Typeface.DEFAULT_BOLD);
         pill.setTextColor(config.dark ? 0xFFFAFBFF : 0xFF0A0A0C);
+        pill.setAlpha(0.82f);
 
-        int size = Math.round(42 * density);
+        int size = Math.round(34 * density);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
-        lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
         lp.rightMargin = Math.round(12 * density);
+        lp.bottomMargin = Math.round(92 * density);
         pill.setLayoutParams(lp);
         pill.setElevation(8 * density);
 
@@ -171,6 +173,23 @@ final class LiquidMixerOverlay {
             root.addView(header);
 
             addSpacer(activity, root, 12);
+
+            // Backdrop selector (LiquidDroid gallery shaders + Wallpaper)
+            addSectionLabel(activity, root, "Backdrop", muted);
+            LiquidDroidPrefs.Backdrop[] backdrops = LiquidDroidPrefs.Backdrop.values();
+            String[] backdropLabels = new String[backdrops.length];
+            int currentBackdropIdx = 0;
+            LiquidDroidPrefs.Backdrop currentBackdrop = LiquidDroidPrefs.getBackdrop(activity);
+            for (int i = 0; i < backdrops.length; i++) {
+                backdropLabels[i] = backdrops[i] == LiquidDroidPrefs.Backdrop.WALLPAPER ? "Wall" : backdrops[i].label;
+                if (backdrops[i] == currentBackdrop) currentBackdropIdx = i;
+            }
+            addChipRow(activity, root, backdropLabels, currentBackdropIdx, dark, ink, idx -> {
+                LiquidDroidPrefs.setBackdrop(activity, backdrops[idx]);
+                onConfigChanged.run();
+            });
+
+            addSpacer(activity, root, 10);
 
             // Material Recipe selector
             addSectionLabel(activity, root, "Material Recipe", muted);

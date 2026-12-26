@@ -7,12 +7,15 @@ import android.graphics.RuntimeShader;
 import android.os.Build;
 
 /**
- * Direct AGSL (Android 13+ / API 33+) port of LiquidDroid's optical lens shader
- * (library/glass/src/lens.wgsl).
+ * Direct AGSL (Android 13+ / API 33+) optical Liquid Glass shader ported from
+ * LiquidDroid (lens.wgsl) and calibrated cleanly in sRGB display space:
  *
- * Executes directly on a Canvas Paint via Paint.setShader(RuntimeShader) with an optional
- * screen-aligned PixelCopy BitmapShader bound as `uniform shader source` — completely avoiding
- * RenderNode/RenderEffect display-list cycles.
+ * - Continuous squircle SDF corners for large panes, smooth circular capsules for pills
+ * - Circular-sag optical rolloff (v^2 / (1 + sqrt(1 - v^2))) bending the ambient backdrop at curved bevels
+ * - Subtle prismatic RGB chromatic dispersion along curved glass lips
+ * - Deep, high-contrast obsidian dark glass & luminous crystal light glass (zero milky grey washout)
+ * - Dual-sided directional Schlick Fresnel specular catchlights (top-left primary + bottom-right return)
+ * - Spring-driven Gaussian contact light + directional refractive wave front
  */
 final class LiquidLensShader {
 
@@ -42,20 +45,8 @@ final class LiquidLensShader {
             + "float rolloff(float dist, float height) {\n"
             + "    float v = 1.0 - clamp(dist / max(0.0001, height), 0.0, 1.0);\n"
             + "    return (v * v) / (1.0 + sqrt(max(0.0, 1.0 - v * v)));\n"
-            + "}\n"
-            + "\n"
-            + "float edgeGloss(float depth, float vertical, float pixel) {\n"
-            + "    if (depth >= 8.0) return 0.0;\n"
-            + "    float fall = clamp(0.5 + (1.0 - depth) / max(pixel, 0.001), 0.0, 1.0);\n"
-            + "    float direct = (depth < 1.0) ? (fall * (1.0 - 0.75 * max(0.0, depth))) : 0.0;\n"
-            + "    float key = direct * clamp((vertical - 0.173648) / 0.826352, 0.0, 1.0);\n"
-            + "    float diffuse = clamp((vertical - 0.615661) / 0.384339, 0.0, 1.0) * clamp(1.0 - depth * 0.125, 0.0, 1.0);\n"
-            + "    return min(1.0, key + diffuse / (1.0 + 11.333333 * (1.0 - diffuse)));\n"
             + "}\n";
 
-    /**
-     * Full refracting LiquidDroid lens.wgsl AGSL shader sampling the live window BitmapShader.
-     */
     private static final String REFRACT_LENS_AGSL =
             "uniform shader source;\n"
             + "uniform float2 size;\n"
@@ -87,7 +78,7 @@ final class LiquidLensShader {
             + "\n"
             + "    float2 normal;\n"
             + "    if (useContinuous) {\n"
-            + "        float eps = 0.5;\n"
+            + "        float eps = 0.45;\n"
             + "        float gx = sdContinuous(local + float2(eps, 0.0), halfSize, radius)\n"
             + "                 - sdContinuous(local - float2(eps, 0.0), halfSize, radius);\n"
             + "        float gy = sdContinuous(local + float2(0.0, eps), halfSize, radius)\n"
@@ -103,23 +94,22 @@ final class LiquidLensShader {
             + "    }\n"
             + "\n"
             + "    float pixel = max(abs(normal.x) + abs(normal.y), 0.0001) * invD;\n"
-            + "    float alpha = clamp(0.5 + edgeDistance / max(pixel, 0.001), 0.0, 1.0) * opacity;\n"
-            + "    if (alpha <= 0.001) {\n"
+            + "    float mask = clamp(0.5 + edgeDistance / max(pixel, 0.001), 0.0, 1.0);\n"
+            + "    if (mask <= 0.001) {\n"
             + "        return half4(0.0);\n"
             + "    }\n"
             + "\n"
             + "    bool deepClear = (recipeTag < -2.5 && recipeTag > -3.5);\n"
             + "    float clear = deepClear ? 1.0 : max(0.0, recipeTag);\n"
-            + "    bool shallow = (clear > 0.95) && !deepClear;\n"
             + "    bool tinted = tintRgba.a > 0.01;\n"
-            + "    float small = 1.0 - smoothstep(24.0, 65.0, halfShort);\n"
             + "\n"
-            + "    float bevel = shallow ? 18.0 : min(0.5 * halfShort, 20.0);\n"
-            + "    float t = 1.0 - clamp(edgeDistance / max(bevel, 0.5), 0.0, 1.0);\n"
+            + "    float bevel = clamp(halfShort * 0.42, 10.0, 20.0);\n"
+            + "    float t = 1.0 - clamp(edgeDistance / max(bevel, 1.0), 0.0, 1.0);\n"
             + "    float t2 = t * t;\n"
             + "    float sag = rolloff(edgeDistance, bevel);\n"
-            + "    float peak = (shallow ? 32.5 : min(60.0, halfShort)) * refractScale;\n"
+            + "    float peak = clamp(halfShort * 0.65, 14.0, 36.0) * refractScale;\n"
             + "\n"
+            + "    // Spring-driven contact light envelope from lens.wgsl.\n"
             + "    float spot = 0.0;\n"
             + "    float front = 0.0;\n"
             + "    if (contact.z > 0.001) {\n"
@@ -131,79 +121,95 @@ final class LiquidLensShader {
             + "        front = spot * clamp(0.5 - dot(normal, delta) / reach, 0.0, 1.0);\n"
             + "    }\n"
             + "\n"
-            + "    float2 inwardPx = normal * (peak * sag * (1.0 + front * 0.17) * density);\n"
+            + "    // Curved-bevel refraction + subtle prismatic chromatic dispersion on the glass lip.\n"
+            + "    float2 inwardPx = normal * (peak * sag * (1.0 + front * 0.20) * density);\n"
             + "    float2 lo = float2(0.5);\n"
             + "    float2 hi = max(lo, windowSize - float2(0.5));\n"
-            + "    float2 samplePos = clamp(fragCoord + viewOrigin - inwardPx, lo, hi);\n"
-            + "    half4 bg = source.eval(samplePos);\n"
-            + "    float3 rgb = float3(bg.rgb);\n"
+            + "    float2 basePos = fragCoord + viewOrigin - inwardPx;\n"
+            + "    float dispPx = (refractScale > 0.05 ? 2.6 : 0.0) * sag * density;\n"
+            + "    float2 dispOff = normal * dispPx;\n"
+            + "    half4 sR = source.eval(clamp(basePos + dispOff, lo, hi));\n"
+            + "    half4 sG = source.eval(clamp(basePos, lo, hi));\n"
+            + "    half4 sB = source.eval(clamp(basePos - dispOff, lo, hi));\n"
+            + "    float3 rgb = float3(sR.r, sG.g, sB.b);\n"
             + "\n"
-            + "    if (wideScatter > 0.5 && clear > 0.95 && halfShort > 28.0) {\n"
-            + "        float2 tap = float2(4.1, 1.9) * density;\n"
+            + "    if (wideScatter > 0.5 && clear > 0.95 && halfShort > 24.0) {\n"
+            + "        float2 tap = float2(4.0, 1.8) * density;\n"
             + "        float2 diag = float2(tap.y, -tap.x);\n"
             + "        float3 wide = 0.25 * (\n"
-            + "            float3(source.eval(clamp(samplePos + tap, lo, hi)).rgb) +\n"
-            + "            float3(source.eval(clamp(samplePos - tap, lo, hi)).rgb) +\n"
-            + "            float3(source.eval(clamp(samplePos + diag, lo, hi)).rgb) +\n"
-            + "            float3(source.eval(clamp(samplePos - diag, lo, hi)).rgb)\n"
+            + "            float3(source.eval(clamp(basePos + tap, lo, hi)).rgb) +\n"
+            + "            float3(source.eval(clamp(basePos - tap, lo, hi)).rgb) +\n"
+            + "            float3(source.eval(clamp(basePos + diag, lo, hi)).rgb) +\n"
+            + "            float3(source.eval(clamp(basePos - diag, lo, hi)).rgb)\n"
             + "        );\n"
-            + "        rgb = mix(rgb, wide, 0.27);\n"
+            + "        rgb = mix(rgb, wide, 0.24);\n"
             + "    }\n"
             + "\n"
+            + "    // Rich Rec. 709 optical vibrancy boost + calibrated sRGB obsidian/crystal glass body.\n"
             + "    float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
-            + "    float polish = t2 * (3.0 - 2.0 * t);\n"
-            + "    float3 chroma = rgb - float3(y);\n"
-            + "    float3 milk = mix(float3(1.0), float3(0.092, 0.096, 0.115), isDark);\n"
-            + "    float lift = veil;\n"
+            + "    float3 vivid = clamp(mix(float3(y), rgb, mix(1.32, 1.46, isDark)), 0.0, 1.0);\n"
+            + "    float3 bodyTint = mix(float3(0.97, 0.985, 1.0), float3(0.048, 0.056, 0.078), isDark);\n"
+            + "    float bodyMix = mix(clamp(veil, 0.06, 0.84), clamp(veil * 0.52, 0.04, 0.35), clear);\n"
+            + "\n"
             + "    float3 c;\n"
-            + "\n"
             + "    if (tinted) {\n"
-            + "        milk = tintRgba.rgb;\n"
-            + "        lift = clamp(tintRgba.a, 0.55, 0.88);\n"
-            + "        c = mix(rgb * 0.64 + milk * (0.36 * y), milk, lift);\n"
-            + "    } else if (veil > 0.65) {\n"
-            + "        float densityLoss = isDark * y * (0.54 - 0.20 * small);\n"
-            + "        float scatter = (1.0 - isDark) * (0.285 - 0.13 * small) * (1.0 - y);\n"
-            + "        lift += (1.0 - veil) * mix(densityLoss + scatter, 0.025 * (1.0 - y), clear) * (1.0 - 0.38 * polish);\n"
-            + "        c = mix(float3(y) + chroma * mix(1.20 + 0.10 * isDark, 1.06, clear), milk, clamp(lift, 0.0, 0.94));\n"
+            + "        float lift = clamp(tintRgba.a, 0.55, 0.84);\n"
+            + "        c = mix(vivid * 0.58 + tintRgba.rgb * 0.42, tintRgba.rgb, lift);\n"
+            + "    } else if (isDark > 0.5) {\n"
+            + "        // Deep obsidian dark glass: keep dark backdrop rich and crisp for white text.\n"
+            + "        float3 compressed = vivid * mix(0.62, 0.84, clear);\n"
+            + "        c = mix(compressed, bodyTint, bodyMix);\n"
             + "    } else {\n"
-            + "        bool compact = (recipeTag < -0.5 && recipeTag > -1.5) || (recipeTag >= 0.0 && halfShort <= 64.0);\n"
-            + "        float reduction = y * (compact ? 0.40 : 0.65);\n"
-            + "        float gain = 1.0 - reduction;\n"
-            + "        float slope = mix(mix(0.504, gain, isDark), 0.955, clear);\n"
-            + "        float black = 0.125 + 0.395 * (1.0 - isDark) * (1.0 - clear);\n"
-            + "        float saturation = mix(mix(0.96, gain * (1.3 + 0.39 * reduction), isDark), 1.06, clear);\n"
-            + "        c = float3(black + y * slope) + saturation * chroma;\n"
-            + "        if (recipeTag < -3.5) {\n"
-            + "            float vertical = abs(normal.y);\n"
-            + "            float shoulder = mix(0.015, 0.050 * isDark, vertical);\n"
-            + "            float light = 0.030 - 0.032 * y;\n"
-            + "            c += float3(mix(light, -0.009, isDark) - shoulder * t2) - chroma * (0.032 * (1.0 - isDark));\n"
-            + "        }\n"
+            + "        // Luminous crystal light glass: airy white frost with lively refracted color.\n"
+            + "        float3 lifted = mix(vivid, float3(1.0), mix(0.18, 0.04, clear));\n"
+            + "        c = mix(lifted, bodyTint, bodyMix);\n"
             + "    }\n"
             + "\n"
-            + "    float reflection = edgeGloss(edgeDistance, abs(normal.y), pixel) * (tinted ? 0.52 : 1.0);\n"
-            + "    float3 exposed = c * mix(0.912, 1.267, clear) + float3(mix(0.147, 0.20, clear));\n"
-            + "    c = mix(c, exposed, reflection);\n"
+            + "    // Sculpted 3D top meniscus sheen + subtle bottom inner depth.\n"
+            + "    float vPos = clamp(fragCoord.y / max(size.y, 1.0), 0.0, 1.0);\n"
+            + "    float invV = 1.0 - vPos;\n"
+            + "    float topMeniscus = (invV * invV * invV) * mix(0.16, 0.075, isDark);\n"
+            + "    float bottomBounce = (vPos * vPos * vPos) * mix(0.05, 0.032, isDark);\n"
+            + "    float innerDepth = sag * mix(0.03, 0.09, isDark);\n"
+            + "    c = clamp(c + float3(topMeniscus + bottomBounce) - float3(innerDepth * 0.45), 0.0, 1.0);\n"
             + "\n"
-            + "    float lit = clamp(spot * (tinted ? 0.085 : 0.14) + front * (0.29 * t2 * t2 + 0.23 * reflection), 0.0, 1.0);\n"
-            + "    if (lit > 0.0) {\n"
-            + "        float cY = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
-            + "        float3 sat = c - float3(cY);\n"
-            + "        float height = mix(0.40, 0.75, isDark);\n"
-            + "        float cGain = 1.0 / max(0.05, 1.0 - mix(height, 0.70, clear));\n"
-            + "        float3 dodge = clamp((c + 0.5 * sat) * cGain, 0.0, 1.2);\n"
-            + "        c = mix(c, dodge, lit) + 0.035 * spot * (sat + float3(0.5));\n"
+            + "    // Directional dual-sided Schlick Fresnel specular rim (bright catchlights, invisible sides).\n"
+            + "    float3 n3 = normalize(float3(normal * sag, max(1.0 - sag * 0.86, 0.14)));\n"
+            + "    float om = clamp(1.0 - clamp(n3.z, 0.0, 1.0), 0.0, 1.0);\n"
+            + "    float om2 = om * om;\n"
+            + "    float fresnel = 0.04 + 0.96 * (om2 * om2 * om);\n"
+            + "\n"
+            + "    float2 lightDir = float2(-0.5547, -0.8321);\n"
+            + "    float d1 = max(0.0, dot(normal, lightDir));\n"
+            + "    float d2 = max(0.0, dot(normal, -lightDir));\n"
+            + "    float primaryDir = d1 * d1;\n"
+            + "    float secondaryDir = (d2 * d2) * 0.42;\n"
+            + "\n"
+            + "    float rimLine = 1.0 - smoothstep(0.0, 1.15, edgeDistance);\n"
+            + "    float innerGlow = (t2 * t) * 0.20;\n"
+            + "    float specularRim = (rimLine * (0.04 + 0.56 * primaryDir + 0.28 * secondaryDir)\n"
+            + "            + innerGlow * (0.02 + 0.16 * primaryDir + 0.08 * secondaryDir)\n"
+            + "            + fresnel * (0.05 + 0.26 * primaryDir + 0.12 * secondaryDir))\n"
+            + "            * (tinted ? 0.65 : mix(1.0, 0.82, isDark));\n"
+            + "\n"
+            + "    // Subtle iridescent rim tint along brightest bevel catchlights.\n"
+            + "    float3 rimTint = mix(float3(1.0), float3(0.86 + 0.14 * normal.x, 0.96, 1.0 - 0.10 * normal.y), clamp(rimLine * (primaryDir + secondaryDir) * 0.45, 0.0, 0.45));\n"
+            + "    c = clamp(c + rimTint * specularRim, 0.0, 1.0);\n"
+            + "\n"
+            + "    // Subtle dark hairline on unlit edge so light glass stays crisp.\n"
+            + "    float unlitHairline = (1.0 - smoothstep(0.0, 0.85, edgeDistance)) * (1.0 - primaryDir) * mix(0.08, 0.18, isDark);\n"
+            + "    c = clamp(c - float3(unlitHairline), 0.0, 1.0);\n"
+            + "\n"
+            + "    // Interactive spring contact glow.\n"
+            + "    if (spot > 0.001) {\n"
+            + "        float lit = clamp(spot * 0.20 + front * (0.24 * t2 + 0.22 * rimLine), 0.0, 0.65);\n"
+            + "        c = clamp(c + float3(lit), 0.0, 1.0);\n"
             + "    }\n"
             + "\n"
-            + "    c = clamp(c, 0.0, 1.0);\n"
-            + "    return half4(half3(c * alpha), half(alpha));\n"
+            + "    float outAlpha = mask * clamp(opacity + specularRim * 0.55, 0.0, 1.0);\n"
+            + "    return half4(half3(c * outAlpha), half(outAlpha));\n"
             + "}\n";
 
-    /**
-     * Pure translucent LiquidDroid optical chrome AGSL shader (no backdrop texture needed).
-     * Used before the first PixelCopy frame arrives, on FLAG_SECURE windows, or in Frosted mode.
-     */
     private static final String TRANSLUCENT_LENS_AGSL =
             "uniform float2 size;\n"
             + "uniform float corner;\n"
@@ -241,30 +247,35 @@ final class LiquidLensShader {
             + "    }\n"
             + "\n"
             + "    bool tinted = tintRgba.a > 0.01;\n"
-            + "    float3 milk = tinted ? tintRgba.rgb : mix(float3(1.0), float3(0.11, 0.11, 0.12), isDark);\n"
-            + "    float baseAlpha = tinted ? clamp(tintRgba.a, 0.55, 0.85) : clamp(max(veil, 0.36), 0.18, 0.86);\n"
-            + "    float reflection = edgeGloss(edgeDistance, abs(normal.y), pixel) * (tinted ? 0.52 : 1.0);\n"
+            + "    float3 milk = tinted ? tintRgba.rgb : mix(float3(0.97, 0.985, 1.0), float3(0.075, 0.082, 0.105), isDark);\n"
+            + "    float baseAlpha = tinted ? clamp(tintRgba.a, 0.58, 0.86) : clamp(max(veil, 0.38), 0.24, 0.84);\n"
+            + "\n"
+            + "    float2 lightDir = float2(-0.5547, -0.8321);\n"
+            + "    float d1 = max(0.0, dot(normal, lightDir));\n"
+            + "    float d2 = max(0.0, dot(normal, -lightDir));\n"
+            + "    float rimLine = 1.0 - smoothstep(0.0, 1.15, edgeDistance);\n"
+            + "    float specularRim = rimLine * (0.04 + 0.52 * (d1 * d1) + 0.24 * (d2 * d2)) * mix(0.95, 0.72, isDark);\n"
             + "\n"
             + "    float spot = 0.0;\n"
             + "    if (contact.z > 0.001) {\n"
             + "        float2 delta = contact.xy - local;\n"
             + "        float reach = max(0.5, min(1.5 * halfShort, 80.0) * (1.0 + 3.0 * contact.w));\n"
-            + "        float d2 = dot(delta, delta) / (reach * reach);\n"
-            + "        spot = contact.z * exp2(-0.564 * d2) * (1.0 - smoothstep(3.5, 5.0, d2));\n"
+            + "        float cd2 = dot(delta, delta) / (reach * reach);\n"
+            + "        spot = contact.z * exp2(-0.564 * cd2) * (1.0 - smoothstep(3.5, 5.0, cd2));\n"
             + "    }\n"
             + "\n"
             + "    float invV = clamp(1.0 - fragCoord.y / max(size.y, 1.0), 0.0, 1.0);\n"
-            + "    float sheen = (invV * invV * invV) * (isDark > 0.5 ? 0.10 : 0.22);\n"
-            + "    float3 c = clamp(milk + float3(reflection * 0.42 + sheen + spot * 0.28), 0.0, 1.0);\n"
-            + "    float outA = mask * opacity * clamp(baseAlpha + reflection * 0.35 + spot * 0.20, 0.0, 1.0);\n"
+            + "    float sheen = (invV * invV * invV) * (isDark > 0.5 ? 0.07 : 0.16);\n"
+            + "    float3 c = clamp(milk + float3(specularRim + sheen + spot * 0.22), 0.0, 1.0);\n"
+            + "    float outA = mask * opacity * clamp(baseAlpha + specularRim * 0.45 + spot * 0.18, 0.0, 1.0);\n"
             + "    return half4(half3(c * outA), half(outA));\n"
             + "}\n";
 
     private static volatile boolean refractFailed = false;
     private static volatile boolean translucentFailed = false;
 
-    private Object refractShaderObj;     // RuntimeShader on API 33+
-    private Object translucentShaderObj; // RuntimeShader on API 33+
+    private Object refractShaderObj;
+    private Object translucentShaderObj;
 
     static boolean isSupported() {
         return Build.VERSION.SDK_INT >= 33 && !(refractFailed && translucentFailed);
@@ -391,9 +402,6 @@ final class LiquidLensShader {
                 Math.max(0f, Math.min(1f, contactDissipation)));
     }
 
-    /**
-     * Evaluates LiquidDroid's Gaussian-CDF tail polynomial (lens.wgsl).
-     */
     static float tail(float value) {
         float d = Math.max(-2f, Math.min(2f, value));
         float d2 = d * d;

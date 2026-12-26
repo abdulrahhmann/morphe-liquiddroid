@@ -22,16 +22,8 @@ import android.view.View;
 import java.lang.ref.WeakReference;
 
 /**
- * Crash-free Optical LiquidDroid Glass Drawable.
- *
- * - Android 13+ (API 33+) hardware canvas: Executes LiquidLensShader (direct AGSL Paint shader
- *   port of LiquidDroid's lens.wgsl) over the async PixelCopy BitmapShader (or translucent AGSL
- *   lens when backdrop isn't ready yet). Zero RenderNode/RenderEffect cycles.
- * - Android 8-12 (API 26-32) or software canvas: Renders refracted PixelCopy backdrop (with
- *   subtle 1.025x optical magnification matching RuneBackdrop.kt) + calibrated LiquidDroid tint
- *   + directional specular sheen stroke + spring contact lighting.
- * - Responds natively to Android View pressed state & hotspots via isStateful()/onStateChange/setHotspot
- *   without touching host app OnTouchListeners!
+ * Optical LiquidDroid Glass Drawable with built-in floating card/bar insets, soft elevation
+ * shadows, directional Fresnel catchlights (no flat white borders), and native hotspot contact light.
  */
 final class LiquidGlassDrawable extends Drawable {
 
@@ -90,7 +82,6 @@ final class LiquidGlassDrawable extends Drawable {
     private Config config;
     private final LiquidLensShader lensShader;
 
-    // Contact lighting analytical springs (10 Hz rise, 2 Hz release dissipation).
     private final LiquidSpring contactIntensity = new LiquidSpring(0f);
     private final LiquidSpring contactDissipation = new LiquidSpring(0f);
     private float contactLocalDpX = 0f;
@@ -98,15 +89,16 @@ final class LiquidGlassDrawable extends Drawable {
     private long lastSpringMs = 0L;
     private boolean pressed = false;
 
-    // Reusable drawing state (zero allocations per frame).
-    private final RectF boundsF = new RectF();
+    private final RectF glassRect = new RectF();
+    private final RectF shadowRect = new RectF();
     private final Path clipPath = new Path();
     private final Paint agslPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint backdropPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint contactPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int[] viewWinPos = new int[2];
+    private final int[] viewScreenPos = new int[2];
 
     private int cachedW = -1;
     private int cachedH = -1;
@@ -130,8 +122,9 @@ final class LiquidGlassDrawable extends Drawable {
         this.lensShader = LiquidLensShader.isSupported() ? new LiquidLensShader() : null;
 
         sheenPaint.setStyle(Paint.Style.STROKE);
-        sheenPaint.setStrokeWidth(Math.max(1f, 1.0f * density));
+        sheenPaint.setStrokeWidth(Math.max(1f, 0.9f * density));
         fillPaint.setStyle(Paint.Style.FILL);
+        shadowPaint.setStyle(Paint.Style.FILL);
         contactPaint.setStyle(Paint.Style.FILL);
     }
 
@@ -151,10 +144,9 @@ final class LiquidGlassDrawable extends Drawable {
 
     @Override
     public void setHotspot(float x, float y) {
-        Rect b = getBounds();
-        if (!b.isEmpty()) {
-            contactLocalDpX = (x - b.width() * 0.5f) / density;
-            contactLocalDpY = (y - b.height() * 0.5f) / density;
+        if (!glassRect.isEmpty()) {
+            contactLocalDpX = (x - glassRect.centerX()) / density;
+            contactLocalDpY = (y - glassRect.centerY()) / density;
         }
     }
 
@@ -181,15 +173,15 @@ final class LiquidGlassDrawable extends Drawable {
             return;
         }
         int action = event.getActionMasked();
-        float halfW = view.getWidth() * 0.5f;
-        float halfH = view.getHeight() * 0.5f;
+        float cx = glassRect.isEmpty() ? view.getWidth() * 0.5f : glassRect.centerX();
+        float cy = glassRect.isEmpty() ? view.getHeight() * 0.5f : glassRect.centerY();
         if (action == MotionEvent.ACTION_DOWN) {
-            contactLocalDpX = (event.getX() - halfW) / density;
-            contactLocalDpY = (event.getY() - halfH) / density;
+            contactLocalDpX = (event.getX() - cx) / density;
+            contactLocalDpY = (event.getY() - cy) / density;
             triggerPressState(true, view);
         } else if (action == MotionEvent.ACTION_MOVE && pressed) {
-            contactLocalDpX = (event.getX() - halfW) / density;
-            contactLocalDpY = (event.getY() - halfH) / density;
+            contactLocalDpX = (event.getX() - cx) / density;
+            contactLocalDpY = (event.getY() - cy) / density;
             invalidateSelf();
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             triggerPressState(false, view);
@@ -235,7 +227,6 @@ final class LiquidGlassDrawable extends Drawable {
         try {
             drawInternal(canvas);
         } catch (Throwable ignored) {
-            // Never crash host app during draw.
         }
     }
 
@@ -243,12 +234,17 @@ final class LiquidGlassDrawable extends Drawable {
         Rect bounds = getBounds();
         int w = bounds.width();
         int h = bounds.height();
-        if (w <= 1 || h <= 1 || config == null || drawableAlpha <= 0) {
+        if (w <= 2 || h <= 2 || config == null || drawableAlpha <= 0) {
             return;
         }
 
         stepContactSprings();
         ensureGeometry(w, h);
+        float gw = glassRect.width();
+        float gh = glassRect.height();
+        if (gw <= 2f || gh <= 2f) {
+            return;
+        }
 
         int save = canvas.save();
         if (bounds.left != 0 || bounds.top != 0) {
@@ -263,38 +259,42 @@ final class LiquidGlassDrawable extends Drawable {
             return;
         }
 
+        // Subtle ambient elevation shadow tucked neatly under floating cards & bars.
+        drawSoftShadow(canvas, opacity);
+
         LiquidBackdropHost host = backdropHostRef != null ? backdropHostRef.get() : null;
         BitmapShader shader = (host != null) ? host.getShader() : null;
         boolean useOptical = shouldUseOpticalPass();
 
         boolean drawnAgsl = false;
         if (Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated() && lensShader != null) {
-            float originX = 0f;
-            float originY = 0f;
+            float originX = glassRect.left;
+            float originY = glassRect.top;
             View target = targetRef.get();
             if (target != null && target.isAttachedToWindow()) {
-                target.getLocationInWindow(viewWinPos);
-                originX = viewWinPos[0];
-                originY = viewWinPos[1];
+                target.getLocationOnScreen(viewScreenPos);
+                originX = viewScreenPos[0] + glassRect.left;
+                originY = viewScreenPos[1] + glassRect.top;
             }
-            float cornerDp = effectiveCornerRadiusPx(w, h) / density;
-            float recipeTag = resolveOpticalTag(w, h);
+            float cornerDp = effectiveCornerRadiusPx(gw, gh) / density;
+            float recipeTag = resolveOpticalTag(gw, gh);
             float veil = resolveVeil();
             int tintArgb = resolveTintArgb();
             boolean wideScatter = (config.quality == AdaptiveQualityController.Tier.FULL)
                     && (config.recipe == LiquidDroidPrefs.Recipe.CLEAR);
             float winW = host != null ? host.getWindowWidth() : 0f;
             float winH = host != null ? host.getWindowHeight() : 0f;
+            float glassOpacity = resolveGlassOpacity() * opacity;
 
             if (lensShader.bindToPaint(
                     agslPaint,
                     useOptical ? shader : null,
-                    w, h,
+                    gw, gh,
                     originX, originY,
                     winW, winH,
                     cornerDp,
                     density,
-                    opacity,
+                    glassOpacity,
                     veil,
                     config.dark,
                     recipeTag,
@@ -305,14 +305,16 @@ final class LiquidGlassDrawable extends Drawable {
                     contactLocalDpY,
                     contactIntensity.position(),
                     contactDissipation.position())) {
-                canvas.drawRect(0f, 0f, w, h, agslPaint);
-                drawSubtleRimPolish(canvas, opacity);
+                int innerSave = canvas.save();
+                canvas.translate(glassRect.left, glassRect.top);
+                canvas.drawRect(0f, 0f, gw, gh, agslPaint);
+                canvas.restoreToCount(innerSave);
                 drawnAgsl = true;
             }
         }
 
         if (!drawnAgsl) {
-            drawCanvasOpticalFallback(canvas, shader, w, h, opacity);
+            drawCanvasOpticalFallback(canvas, shader, gw, gh, opacity);
         }
 
         canvas.restoreToCount(save);
@@ -322,33 +324,44 @@ final class LiquidGlassDrawable extends Drawable {
         }
     }
 
-    private void drawCanvasOpticalFallback(Canvas canvas, BitmapShader shader, int w, int h, float opacity) {
+    private void drawSoftShadow(Canvas canvas, float opacity) {
+        if (role != Role.PANEL_CARD && role != Role.CHROME_BAR) {
+            return;
+        }
+        float r = effectiveCornerRadiusPx(glassRect.width(), glassRect.height());
+        shadowRect.set(glassRect.left, glassRect.top + 1.5f * density, glassRect.right, glassRect.bottom + 2.5f * density);
+        int shadowAlpha = Math.round((config.dark ? 68f : 26f) * opacity);
+        shadowPaint.setColor(Color.argb(shadowAlpha, 0, 0, 0));
+        canvas.drawRoundRect(shadowRect, r, r, shadowPaint);
+    }
+
+    private void drawCanvasOpticalFallback(Canvas canvas, BitmapShader shader, float gw, float gh, float opacity) {
         float veil = resolveVeil();
+        float glassOpacity = resolveGlassOpacity() * opacity;
 
         if (shader != null) {
             View target = targetRef.get();
-            float originX = 0f;
-            float originY = 0f;
+            float originX = glassRect.left;
+            float originY = glassRect.top;
             if (target != null && target.isAttachedToWindow()) {
-                target.getLocationInWindow(viewWinPos);
-                originX = viewWinPos[0];
-                originY = viewWinPos[1];
+                target.getLocationOnScreen(viewScreenPos);
+                originX = viewScreenPos[0] + glassRect.left;
+                originY = viewScreenPos[1] + glassRect.top;
             }
             int clipSave = canvas.save();
             canvas.clipPath(clipPath);
             if (config.refraction && shouldUseOpticalPass()) {
-                // Subtle 1.025x optical magnification matching LiquidDroid RuneBackdrop.kt.
-                canvas.scale(1.025f, 1.025f, w * 0.5f, h * 0.5f);
+                canvas.scale(1.025f, 1.025f, glassRect.centerX(), glassRect.centerY());
             }
-            canvas.translate(-originX, -originY);
+            canvas.translate(glassRect.left - originX, glassRect.top - originY);
             backdropPaint.setShader(shader);
-            backdropPaint.setAlpha(Math.round(255f * opacity));
-            canvas.drawRect(originX, originY, originX + w, originY + h, backdropPaint);
+            backdropPaint.setAlpha(Math.round(255f * glassOpacity));
+            canvas.drawRect(originX, originY, originX + gw, originY + gh, backdropPaint);
             backdropPaint.setShader(null);
             canvas.restoreToCount(clipSave);
         }
 
-        float bodyAlpha = (shader != null ? veil : Math.max(veil, config.dark ? 0.68f : 0.76f)) * opacity;
+        float bodyAlpha = (shader != null ? veil : Math.max(veil, config.dark ? 0.62f : 0.76f)) * glassOpacity;
         int baseColor = (brandTintColor != 0 && config.adaptiveColor && role == Role.TINTED_CTA)
                 ? brandTintColor
                 : resolveSolidBodyColor();
@@ -357,19 +370,18 @@ final class LiquidGlassDrawable extends Drawable {
         fillPaint.setColor(withAlpha(baseColor, Math.round(bodyAlpha * 255f)));
         canvas.drawPath(clipPath, fillPaint);
 
-        // Top meniscus sheen & bottom bounce gradient.
-        int topGlow = Color.argb(Math.round((config.dark ? 26 : 68) * opacity), 255, 255, 255);
+        int topGlow = Color.argb(Math.round((config.dark ? 20 : 54) * opacity), 255, 255, 255);
         int midClear = Color.argb(0, 255, 255, 255);
-        int botGlow = Color.argb(Math.round((config.dark ? 12 : 24) * opacity), 255, 255, 255);
+        int botGlow = Color.argb(Math.round((config.dark ? 10 : 20) * opacity), 255, 255, 255);
         fillPaint.setShader(new LinearGradient(
-                0f, 0f, 0f, h,
+                glassRect.left, glassRect.top, glassRect.left, glassRect.bottom,
                 new int[]{topGlow, midClear, botGlow},
-                new float[]{0f, 0.42f, 1f},
+                new float[]{0f, 0.38f, 1f},
                 Shader.TileMode.CLAMP));
         canvas.drawPath(clipPath, fillPaint);
         fillPaint.setShader(null);
 
-        drawContactGlowCanvas(canvas, w, h, opacity);
+        drawContactGlowCanvas(canvas, opacity);
         drawDirectionalSheenStroke(canvas, opacity);
     }
 
@@ -389,51 +401,39 @@ final class LiquidGlassDrawable extends Drawable {
     }
 
     private void drawDirectionalSheenStroke(Canvas canvas, float opacity) {
-        float w = boundsF.width();
-        float h = boundsF.height();
-        float scale = config.dark ? 0.65f : 1.0f;
-        int c0 = Color.argb(Math.round(0.38f * 255f * scale * opacity), 255, 255, 255);
-        int c1 = Color.argb(Math.round(0.08f * 255f * scale * opacity), 255, 255, 255);
-        int c2 = Color.argb(Math.round(0.055f * 255f * opacity), 0, 0, 0);
-        int c3 = Color.argb(Math.round(0.22f * 255f * scale * opacity), 255, 255, 255);
-        sheenPaint.setStrokeWidth(Math.max(1f, 1.0f * density));
+        float scale = config.dark ? 0.55f : 0.90f;
+        int c0 = Color.argb(Math.round(0.36f * 255f * scale * opacity), 255, 255, 255);
+        int c1 = Color.argb(Math.round(0.05f * 255f * scale * opacity), 255, 255, 255);
+        int c2 = Color.argb(Math.round(0.04f * 255f * opacity), 0, 0, 0);
+        int c3 = Color.argb(Math.round(0.20f * 255f * scale * opacity), 255, 255, 255);
+        sheenPaint.setStrokeWidth(Math.max(0.8f, 0.9f * density));
         sheenPaint.setShader(new LinearGradient(
-                0f, 0f, w, h,
+                glassRect.left, glassRect.top, glassRect.right, glassRect.bottom,
                 new int[]{c0, c1, c2, c3},
-                new float[]{0f, 0.36f, 0.70f, 1f},
+                new float[]{0f, 0.35f, 0.70f, 1f},
                 Shader.TileMode.CLAMP));
         canvas.drawPath(clipPath, sheenPaint);
         sheenPaint.setShader(null);
     }
 
-    private void drawSubtleRimPolish(Canvas canvas, float opacity) {
-        float edgeAlpha = (config.dark ? 0.14f : 0.30f) * opacity;
-        sheenPaint.setStrokeWidth(Math.max(0.75f, 0.75f * density));
-        sheenPaint.setShader(null);
-        sheenPaint.setColor(Color.argb(Math.round(edgeAlpha * 255f), 255, 255, 255));
-        canvas.drawPath(clipPath, sheenPaint);
-    }
-
-    private void drawContactGlowCanvas(Canvas canvas, int w, int h, float opacity) {
+    private void drawContactGlowCanvas(Canvas canvas, float opacity) {
         float spot = contactIntensity.position();
         if (spot <= 0.01f) return;
-        float cx = w * 0.5f + contactLocalDpX * density;
-        float cy = h * 0.5f + contactLocalDpY * density;
-        float halfShort = Math.min(w, h) * 0.5f;
+        float cx = glassRect.centerX() + contactLocalDpX * density;
+        float cy = glassRect.centerY() + contactLocalDpY * density;
+        float halfShort = Math.min(glassRect.width(), glassRect.height()) * 0.5f;
         float radius = Math.max(24f * density, Math.min(1.5f * halfShort, 80f * density)
                 * (1f + 2.2f * contactDissipation.position()));
 
         int save = canvas.save();
         canvas.clipPath(clipPath);
-        contactPaint.setColor(Color.argb(Math.round(spot * 64f * opacity), 255, 255, 255));
+        contactPaint.setColor(Color.argb(Math.round(spot * 56f * opacity), 255, 255, 255));
         canvas.drawCircle(cx, cy, radius, contactPaint);
         canvas.restoreToCount(save);
     }
 
     private void stepContactSprings() {
-        if (!contactIntensity.isActive() && !contactDissipation.isActive()) {
-            return;
-        }
+        if (!contactIntensity.isActive() && !contactDissipation.isActive()) return;
         long now = SystemClock.uptimeMillis();
         double dt = Math.max(0.001, Math.min(0.1, (now - lastSpringMs) / 1000.0));
         lastSpringMs = now;
@@ -453,70 +453,103 @@ final class LiquidGlassDrawable extends Drawable {
         return true;
     }
 
-    private float resolveVeil() {
-        if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) return 0.025f;
-        if (config.recipe == LiquidDroidPrefs.Recipe.PANEL || role == Role.DIALOG_SHEET) {
-            return config.dark ? 0.79f : 0.72f;
-        }
-        boolean thin = (role == Role.CONTROL_PILL || role == Role.TINTED_CTA);
-        if (config.dark) return thin ? 0.28f : 0.34f;
-        return thin ? 0.22f : 0.20f;
+    private float resolveGlassOpacity() {
+        if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) return 0.78f;
+        if (config.recipe == LiquidDroidPrefs.Recipe.PANEL || role == Role.DIALOG_SHEET) return 0.93f;
+        if (role == Role.CHROME_BAR) return 0.88f;
+        return 0.84f;
     }
 
-    private float resolveOpticalTag(int wPx, int hPx) {
+    private float resolveVeil() {
+        if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) return 0.08f;
+        if (config.recipe == LiquidDroidPrefs.Recipe.PANEL || role == Role.DIALOG_SHEET) {
+            return config.dark ? 0.68f : 0.66f;
+        }
+        boolean thin = (role == Role.CONTROL_PILL || role == Role.TINTED_CTA);
+        if (config.dark) return thin ? 0.32f : 0.44f;
+        return thin ? 0.24f : 0.34f;
+    }
+
+    private float resolveOpticalTag(float wPx, float hPx) {
         float minDp = Math.min(wPx, hPx) / density;
         if (config.recipe == LiquidDroidPrefs.Recipe.CLEAR) {
             return (minDp > 96f || role == Role.DIALOG_SHEET)
                     ? LiquidLensShader.TAG_CLEAR_LARGE
                     : LiquidLensShader.TAG_CLEAR;
         }
-        if (role == Role.CONTROL_PILL || role == Role.TINTED_CTA) {
-            return LiquidLensShader.TAG_CONTROL_THIN;
-        }
-        if (role == Role.DIALOG_SHEET || minDp > 120f) {
-            return LiquidLensShader.TAG_REGULAR_LARGE;
-        }
-        if (role == Role.CHROME_BAR) {
-            return LiquidLensShader.TAG_REGULAR_MEDIUM;
-        }
+        if (role == Role.CONTROL_PILL || role == Role.TINTED_CTA) return LiquidLensShader.TAG_CONTROL_THIN;
+        if (role == Role.DIALOG_SHEET || minDp > 120f) return LiquidLensShader.TAG_REGULAR_LARGE;
+        if (role == Role.CHROME_BAR) return LiquidLensShader.TAG_REGULAR_MEDIUM;
         return (minDp < 56f) ? LiquidLensShader.TAG_REGULAR_SMALL : LiquidLensShader.TAG_REGULAR;
     }
 
     private int resolveTintArgb() {
         if (brandTintColor == 0 || !config.adaptiveColor) return 0;
-        if (role == Role.TINTED_CTA) return withAlpha(brandTintColor, 218);
+        if (role == Role.TINTED_CTA) return withAlpha(brandTintColor, 205);
         return 0;
     }
 
     private int resolveSolidBodyColor() {
-        return config.dark ? 0xFF1C1C1E : 0xFFFFFFFF;
+        return config.dark ? 0xFF14161D : 0xFFFFFFFF;
     }
 
-    private float effectiveCornerRadiusPx(int w, int h) {
+    private float effectiveCornerRadiusPx(float w, float h) {
         float maxR = Math.min(w, h) * 0.5f;
         if (cornerRadiusPx > 0.5f) return Math.min(cornerRadiusPx, maxR);
         if (role == Role.CONTROL_PILL || role == Role.TINTED_CTA) return maxR;
-        if (role == Role.DIALOG_SHEET) return Math.min(28f * density, maxR);
-        if (role == Role.CHROME_BAR) return Math.min(24f * density, maxR);
-        return Math.min(20f * density, maxR);
+        if (role == Role.DIALOG_SHEET) return Math.min(26f * density, maxR);
+        if (role == Role.CHROME_BAR) return Math.min(22f * density, maxR);
+        return Math.min(18f * density, maxR);
     }
 
+    /**
+     * Computes clean floating card/bar insets inside the view bounds without mutating layout margins.
+     */
     private void ensureGeometry(int w, int h) {
         if (cachedW == w && cachedH == h) return;
         cachedW = w;
         cachedH = h;
-        boundsF.set(0f, 0f, w, h);
-        float r = effectiveCornerRadiusPx(w, h);
+
+        float insetX = 0f;
+        float insetY = 0f;
+        if (role == Role.PANEL_CARD) {
+            // Only apply floating edge insets on wide list rows/cards so narrow side-by-side cards stay balanced.
+            if (w > 220f * density) {
+                insetX = 8f * density;
+            }
+            if (h > 44f * density) {
+                insetY = 3.5f * density;
+            }
+        } else if (role == Role.CHROME_BAR) {
+            if (w > 220f * density) {
+                insetX = 6f * density;
+            }
+            if (h > 42f * density) {
+                insetY = 3f * density;
+            }
+        } else if (role == Role.CONTROL_PILL || role == Role.TINTED_CTA) {
+            insetX = Math.min(1.5f * density, w * 0.04f);
+            insetY = Math.min(1.5f * density, h * 0.04f);
+        }
+
+        glassRect.set(insetX, insetY, Math.max(insetX + 2f, w - insetX), Math.max(insetY + 2f, h - insetY));
+        float r = effectiveCornerRadiusPx(glassRect.width(), glassRect.height());
         clipPath.reset();
-        clipPath.addRoundRect(boundsF, r, r, Path.Direction.CW);
+        clipPath.addRoundRect(glassRect, r, r, Path.Direction.CW);
     }
 
     @Override
     public void getOutline(Outline outline) {
         Rect bounds = getBounds();
         if (bounds.isEmpty()) return;
-        float r = effectiveCornerRadiusPx(bounds.width(), bounds.height());
-        outline.setRoundRect(bounds, r);
+        ensureGeometry(bounds.width(), bounds.height());
+        float r = effectiveCornerRadiusPx(glassRect.width(), glassRect.height());
+        outline.setRoundRect(
+                Math.round(glassRect.left),
+                Math.round(glassRect.top),
+                Math.round(glassRect.right),
+                Math.round(glassRect.bottom),
+                r);
     }
 
     @Override
