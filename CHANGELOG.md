@@ -1,3 +1,9 @@
+## [1.0.1](https://github.com/abdulrahhmann/morphe-liquiddroid/compare/v1.0.0...v1.0.1) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* Prevent startup crash on patched apps ([957c788](https://github.com/abdulrahhmann/morphe-liquiddroid/commit/957c788e31de40408e67dedaaab3a78269bbf87e))
+
 ## 1.0.0 (2026-12-26)
 
 ### ✨ New Features
