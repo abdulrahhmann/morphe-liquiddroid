@@ -1,3 +1,9 @@
+## [1.1.0](https://github.com/abdulrahhmann/morphe-liquiddroid/compare/v1.0.1...v1.1.0) (2026-12-26)
+
+### ✨ New Features
+
+* Overhaul LiquidDroid glass optics, backdrops, and floating card layout ([20c91ea](https://github.com/abdulrahhmann/morphe-liquiddroid/commit/20c91ea6b1d24840080fb0f49688a04a82c61b69))
+
 ## [1.0.1](https://github.com/abdulrahhmann/morphe-liquiddroid/compare/v1.0.0...v1.0.1) (2026-12-26)
 
 ### 🐛 Bug Fixes
