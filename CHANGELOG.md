@@ -1,3 +1,9 @@
+## [1.2.0](https://github.com/abdulrahhmann/morphe-liquiddroid/compare/v1.1.0...v1.2.0) (2026-12-26)
+
+### ✨ New Features
+
+* True iOS 26 crystal Liquid Glass optics, live blur, and Full quality default ([d362b5e](https://github.com/abdulrahhmann/morphe-liquiddroid/commit/d362b5e6fa0b4bdd315a10833edac0f3e51ea3db))
+
 ## [1.1.0](https://github.com/abdulrahhmann/morphe-liquiddroid/compare/v1.0.1...v1.1.0) (2026-12-26)
 
 ### ✨ New Features

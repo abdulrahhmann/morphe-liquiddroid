@@ -36,7 +36,7 @@ Ports [**NiladriHazra/LiquidDroid**](https://github.com/NiladriHazra/LiquidDroid
 ## Patches
 
 <!-- PATCHES_START -->
-> **[v1.1.0](https://github.com/abdulrahhmann/morphe-liquiddroid/releases/tag/v1.1.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.2.0](https://github.com/abdulrahhmann/morphe-liquiddroid/releases/tag/v1.2.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
