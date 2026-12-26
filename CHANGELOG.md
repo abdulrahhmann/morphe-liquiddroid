@@ -1,0 +1,10 @@
+## 1.0.0 (2026-12-26)
+
+### ✨ New Features
+
+* Add universal LiquidDroid Glass Morphe patch ([0c13e3a](https://github.com/abdulrahhmann/morphe-liquiddroid/commit/0c13e3a5de57fd44c83bf22248321b40b412adb5))
+
+### 🐛 Bug Fixes
+
+* Release from dev branch in semantic-release ([f631541](https://github.com/abdulrahhmann/morphe-liquiddroid/commit/f631541b6318505e6bcd1a132d1a3774bd8a0194))
+* Set universal LiquidDroid Glass patch default to false ([7b96e41](https://github.com/abdulrahhmann/morphe-liquiddroid/commit/7b96e419784802d5ff5887c716f58d0a6b0906c8))

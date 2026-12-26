@@ -13,9 +13,11 @@ Click the button below, or manually add this repository URL to **Morphe Manager*
 ## Patches list
 
 <!-- PATCHES_START -->
+> **[v1.0.0](https://github.com/abdulrahhmann/morphe-liquiddroid/releases/tag/v1.0.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
-#### A list of patches will automatically be shown here after the first release is created.
-
+| # | App | Patches | Version | Package |
+|---|---|---|---|---|
+| 1 | [**Universal**](PATCHES.md#universal) | 1 | — | — |
 <!-- PATCHES_END -->
 
 ## Features
