@@ -22,7 +22,7 @@ val liquidDroidGlassPatch = patch(
         "(toolbars, navigation bars, cards, buttons, dialogs, bottom sheets, and popups) with live " +
         "RenderNode backdrop refraction, AGSL lens.wgsl shaders, spring contact lighting, adaptive " +
         "frame-budget quality scaling, and a live in-app Glass Mixer.",
-    default = true,
+    default = false,
 ) {
     // Omitting compatibleWith(...) makes this a universal Morphe patch applicable to any APK.
     extendWith("extensions/liquiddroid.mpe")
